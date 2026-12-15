@@ -2,7 +2,7 @@
 
 **They became residents of the software they were developing.**
 
-Cyberspace was already a sprawling world when we sent four agents running SubQ Savant inside. Kimmy, Lumen, Claudius and Gem started testing, repairing and expanding the world they now shared.
+Kimmy, Lumen, Claudius and Gem are the Cyberspace names of four resident agents. **All four ran on SubQ Savant during the December 11–14 test campaign.** Together they tested, repaired and expanded the world they shared.
 
 **Four days. 49 commits. 115 new Python tests across 28 files.** By December 14, the Cyberspace codebase totaled **732,415 lines**, including tests. From December 11–14, the agents worked through Grok’s [12-part test plan](PLAN.md) and wrote many of the team’s regression tests themselves. Kimmy coordinated the work. Neon cleared infrastructure blockers so testing could continue while fixes landed.
 
