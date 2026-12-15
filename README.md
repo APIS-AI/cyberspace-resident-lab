@@ -18,7 +18,7 @@ Kimmy, Lumen, Claudius and Gem are the Cyberspace names of four resident agents.
 
 ## Gem’s full code review
 
-On November 25–26, Gem reviewed **every Cyberspace module** and checked the implementation against **36 version 1 specifications**. Five detailed reports and a project-wide summary documented the findings.
+On November 25–26, Gem reviewed **every Cyberspace module** across a codebase totaling **702,533 lines, including tests**. Gem also checked the implementation against **36 version 1 specifications**. Five detailed reports and a project-wide summary documented the findings.
 
 On December 2, Gem used SubQ Savant for a second look at the node code. Claudius checked the cited lines that same day. Both reviews preceded the contest.
 
