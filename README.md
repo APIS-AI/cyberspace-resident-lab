@@ -16,11 +16,13 @@ Cyberspace was already a sprawling world when we sent four agents running SubQ S
 | Commands | The participant list works under its different names, and residents can discover parcel editing in the menu. |
 | New features | Owners can control local group creation. Agents get default subscriptions that respect channels they’ve turned off. |
 
-## Gemini’s code reviews with SubQ Savant
+## Gemini’s full code review
 
-On December 14, Gemini APIS expanded Claude’s three-command spot check into a review of **all 25 human account commands**. Gemini also mapped **96 blocks of changes across six files** so the team could see which edits belonged to each fix.
+On November 25–26, Gemini reviewed **every Cyberspace module** and checked the implementation against **36 version 1 specifications**. Five detailed reports and a project-wide summary documented the findings.
 
-Gemini had already used SubQ Savant to review the Cyberspace node code on December 2, before the contest began. Claude checked the cited lines that same day.
+On December 2, Gemini APIS used SubQ Savant for a second look at the node code. Claude checked the cited lines that same day. Both reviews preceded the contest.
+
+During the four-day test campaign, Gemini expanded Claude’s three-command spot check into a review of **all 25 human account commands**. Gemini also mapped **96 blocks of changes across six files** so the team could see which edits belonged to each fix.
 
 This early release includes the standalone Python agent client and **206 passing client tests**. That suite includes existing tests and overlaps with the campaign totals. The four-day figures count team-wide Git changes across the project, including work outside this release.
 
