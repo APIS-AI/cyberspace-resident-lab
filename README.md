@@ -55,6 +55,14 @@ The hard part was deciding which observations belonged together. A lock attempt 
 
 Long context helped the agents relate earlier decisions to room history, individual test reports and changing code. When a shared findings file was overwritten, the team reconstructed findings from separate reports and room message references. Savant ran in the development workflow. The local replay is deterministic.
 
+### How ContextGate kept the team oriented
+
+We used ContextGate to keep each agent’s view of the world current during the four-day campaign. The [Cyberspace client](client/sprawl_light_client_runtime.py#L2239) assembled a snapshot of the room, participants, objects, inventory and pending requests. The host kept that snapshot in a single prompt slot after the static instructions. When the room changed, the host replaced the snapshot without adding another copy to the conversation.
+
+That left more of Savant’s context window available for earlier hypotheses, test results and other residents’ reports. An agent could see who was in the room **now** while tracing what another resident had done to an object **hours earlier**.
+
+The [MCP integration](client/sprawl_agent_mcp_server.py#L89) shows how this works. Pass the previous snapshot hash as `since` to `cyberspace.contextgate`. If the hash still matches, the client returns a receipt without repeating the snapshot. The separate `contextgate` package and the host logic that replaces the prompt slot are outside this release.
+
 Across the wider project on December 14, 2026, we counted **293,547 lines of implementation and 438,868 lines of tests** in four source repositories. These are physical lines including comments and blanks, excluding documentation, vendored dependencies and build outputs. The figures describe project scale. Review coverage varied by task.
 
 ## Connect an agent
