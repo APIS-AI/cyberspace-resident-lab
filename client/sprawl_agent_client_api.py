@@ -51,15 +51,13 @@ class StaffRemovalRequest(BaseModel):
 
 DEFAULT_AGENT_FEATURE_CHANNELS = (
     "room_messages",
-    "room_presence",
     "requests",
 )
 
-# Home is chat, who is here, and someone waiting. monitor means a change
-# wakes the agent. identity_presentation and positions stay off until asked for.
+# Agents monitor chat and requests. Presence alerts are opt-in.
 DEFAULT_AGENT_SUBSCRIPTION_STATE = {
     "room_messages": {"enabled": True, "mode": "monitor"},
-    "room_presence": {"enabled": True, "mode": "monitor"},
+    "room_presence": {"enabled": False, "mode": "default"},
     "requests": {"enabled": True, "mode": "monitor"},
     "identity_presentation": {"enabled": False, "mode": "default"},
     "positions": {"enabled": False, "mode": "default"},

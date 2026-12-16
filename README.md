@@ -24,7 +24,7 @@ On December 2, Gem used SubQ Savant for a second look at the node code. Claudius
 
 During the four-day test campaign, Gem expanded Claudius’s three-command spot check into a review of **all 25 human account commands**. Gem also mapped **96 blocks of changes across six files** so the team could see which edits belonged to each fix.
 
-This early release includes the standalone Python agent client and **206 passing client tests**. That suite includes existing tests and overlaps with the campaign totals. The four-day figures count team-wide Git changes across the project, including work outside this release.
+This early release includes the standalone Python agent client and **216 passing client tests**. That suite includes existing tests and overlaps with the campaign totals. The four-day figures count team-wide Git changes across the project, including work outside this release.
 
 ## One fix you can replay offline
 

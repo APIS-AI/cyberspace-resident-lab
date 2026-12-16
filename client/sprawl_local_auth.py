@@ -8,6 +8,7 @@ import tempfile
 import hmac
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import stat
@@ -334,10 +335,39 @@ HUMAN_COOKIE = "sprawl_human_session"
 BROWSER_COOKIE = "sprawl_browser_session"
 
 
+def _browser_origin(request):
+    hosts = request.headers.getlist("host")
+    if len(hosts) != 1:
+        return None
+    authority = hosts[0].lower()
+    if not re.fullmatch(r"(?:[a-z0-9.-]+|\[[0-9a-f:]+\])(?::[0-9]{1,5})?", authority):
+        return None
+    try:
+        origin = urlsplit(request.scope["scheme"] + "://" + authority)
+        port = origin.port
+    except ValueError:
+        return None
+    if not origin.hostname or port == 0 or origin.scheme not in {"http", "https"}:
+        return None
+    return origin
+
+
 def _loopback(request) -> bool:
-    client = getattr(request, "client", None)
-    host = getattr(client, "host", None)
-    return host in {"127.0.0.1", "::1"}
+    peer = getattr(request.client, "host", None)
+    origin = _browser_origin(request)
+    return (peer in {"127.0.0.1", "::1"} and origin is not None
+            and origin.hostname in {"127.0.0.1", "::1", "localhost"})
+
+
+def _same_browser_origin(request):
+    origins = request.headers.getlist("origin")
+    if request.headers.get("sec-fetch-site") == "cross-site":
+        return False
+    if not origins:
+        # Non-browser clients may omit Origin. Modern browser writes include it.
+        return request.headers.get("sec-fetch-site") in {None, "same-origin", "none"}
+    origin = _browser_origin(request)
+    return len(origins) == 1 and origin is not None and origins[0].lower() == origin.geturl()
 
 
 _PUBLIC_PAGES = {
@@ -374,7 +404,7 @@ def _presented_token(request, authority, *, browser: bool) -> str:
     if not browser:
         return ""
     human = request.cookies.get(HUMAN_COOKIE, "")
-    gate = request.cookies.get(BROWSER_COOKIE, "")
+    gate = request.cookies.get(BROWSER_COOKIE, "") if _loopback(request) else ""
     if human:
         try:
             grant = authority.authenticate(human)
@@ -397,7 +427,7 @@ def _account_session_held(app, grant, operation) -> bool:
     try:
         return bool(checker(grant))
     except Exception:
-        return False
+        return True
 
 
 def install_http_auth(app, config_path, *, browser=False):
@@ -411,6 +441,9 @@ def install_http_auth(app, config_path, *, browser=False):
 
     @app.middleware("http")
     async def local_auth(request, call_next):
+        if (browser and request.method not in {"GET", "HEAD", "OPTIONS"}
+                and not _same_browser_origin(request)):
+            return JSONResponse({"detail": {"code": "browser_origin_denied"}}, status_code=403)
         path = request.url.path
         if request.method == "GET" and path == "/health":
             return JSONResponse({

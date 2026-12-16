@@ -4474,6 +4474,8 @@ class SprawlAgentCommandExecutor:
             if bool(data.get("sync", True)):
                 try:
                     self.runtime.sync_room(room_id)
+                    if data.get("refresh_sender_names") is True and "room_messages" in enabled_feature_channels:
+                        self.runtime.refresh_room_sender_names(room_id)
                 except Exception as exc:
                     message = str(exc or "").strip()
                     if (

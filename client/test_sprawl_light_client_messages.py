@@ -281,3 +281,28 @@ def test_sync_keeps_a_message_error_that_is_not_an_expired_cursor(tmp_path):
     else:
         raise AssertionError("expected authentication_required")
     runtime.close()
+
+
+def test_sender_name_refresh_preserves_message_and_read_state(tmp_path):
+    runtime = _runtime(tmp_path)
+    _insert(runtime, "msg-a")
+    _insert(runtime, "msg-b")
+    runtime._ensure_room_event_visibility = lambda room: None
+    with sqlite3.connect(runtime.paths.state_db) as db:
+        db.execute("""UPDATE local_room_messages SET payload_json =
+                   json_set(payload_json, '$.sender_identity_id','reader', '$.sender_display_name','Original')""")
+        db.execute("""INSERT INTO inbox_events(event_id,room_id,event_kind,source_id,payload_json,created_at,consumed_at)
+                      SELECT message_id,room_id,'room_message',message_id,payload_json,synced_at,'read'
+                      FROM local_room_messages""")
+    def page(action, payload):
+        assert action == "room.messages" and payload == {"room_id": "room-1", "limit": 60}
+        return {"items": [dict(message_id=mid, sender_identity_id=uid, message_kind="chat",
+                               body="changed", sender_display_name="👑 Reader APIS")
+                          for mid, uid in [("msg-a", "reader"), ("msg-b", "someone-else")]]}
+    runtime._invoke_node_action = page
+    assert runtime.refresh_room_sender_names("room-1") == 1
+    assert runtime.refresh_room_sender_names("room-1") == 0
+    with sqlite3.connect(runtime.paths.state_db) as db:
+        assert db.execute("""SELECT json_extract(payload_json,'$.sender_display_name'),
+            json_extract(payload_json,'$.body'),consumed_at FROM inbox_events ORDER BY source_id""").fetchall() == [
+            ("👑 Reader APIS", "msg-a", "read"), ("Original", "msg-b", "read")]

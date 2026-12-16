@@ -1112,6 +1112,7 @@ class SprawlLightClientRuntime:
         self.config = config
         self.paths = paths
         self.config_path = config_path.resolve() if config_path else None
+        self._destination_lock = threading.RLock()
         self.transport = transport or HttpNodeTransport(config.node_endpoint)
         self._wallet_login_pending: dict[str, dict[str, Any]] = {}
         self._plugin_failure_state: dict[str, Any] | None = None
@@ -2519,9 +2520,27 @@ class SprawlLightClientRuntime:
         body: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
     ) -> dict[str, Any]:
-        if self._relay_transport_enabled():
-            return self._relay_transport_request(method, path, body, headers)
-        return self.transport.request(method, path, body, headers)
+        # Pin the actual transport while checking credentials, including requests
+        # built before a concurrent switch. Direct I/O can then run independently.
+        with self._destination_lock:
+            transport = self.transport
+            proof = (body or {}).get("auth_proof") if isinstance(body, dict) else None
+            auth = {k.lower(): v for k, v in (headers or {}).items()}
+            if proof or "x-sprawl-session-token" in auth or "x-sprawl-login-id" in auth:
+                session = self._local_active_session()
+                destination = self.config.node_endpoint.rstrip("/")
+                if (not session or session["node_url"].rstrip("/") != destination
+                        or (isinstance(transport, HttpNodeTransport)
+                            and transport.node_url != destination)):
+                    raise RuntimeError("session_destination_mismatch")
+                login, token = str(session["login_id"]), str(session["session_token"])
+                if (auth.get("x-sprawl-login-id", login) != login
+                        or auth.get("x-sprawl-session-token", token) != token
+                        or (proof and not str(proof).startswith(f"{login}:{token}:"))):
+                    raise RuntimeError("session_destination_mismatch")
+            if self._relay_transport_enabled():
+                return self._relay_transport_request(method, path, body, headers)
+        return transport.request(method, path, body, headers)
 
     def _relay_transport_enabled(self) -> bool:
         return bool(self.config.relay_endpoint) and self.config.relay_mode != "direct"
@@ -3016,9 +3035,13 @@ class SprawlLightClientRuntime:
 
     def _ensure_relay_session(self) -> dict[str, Any]:
         session = self._active_relay_session()
-        if self._relay_session_usable(session):
+        destination = self.config.node_endpoint.rstrip("/")
+        if self._relay_session_usable(session) and str(session.get("destination_node_url", "")).rstrip("/") == destination:
             return session
-        return self.create_relay_session()
+        session = self.create_relay_session()
+        if str(session.get("destination_node_url", "")).rstrip("/") != destination:
+            raise RuntimeError("session_destination_mismatch")
+        return session
 
     def _encrypt_relay_inner_payload(self, session: dict[str, Any], payload: dict[str, Any]) -> str:
         metadata = dict(session.get("metadata") or {})
@@ -5177,6 +5200,24 @@ class SprawlLightClientRuntime:
             home = self.get_login_home()
         except Exception:
             home = None
+        with self._destination_lock:
+            prior_config, prior_transport = self.config, self.transport
+            try:
+                self._establish_connection(
+                    display_name=display_name, identity_kind=identity_kind,
+                    node_endpoint=node_endpoint, passphrase=passphrase,
+                    recovery_phrase=recovery_phrase, home=home, generation=generation,
+                    resume_after_disconnect=resume_after_disconnect,
+                )
+            except BaseException:
+                self.config, self.transport = prior_config, prior_transport
+                raise
+            # A committed login owns the new endpoint even if a later refresh fails.
+            return self._finish_connection(home, passphrase, recovery_phrase)
+
+    def _establish_connection(self, *, display_name, identity_kind, node_endpoint,
+                              passphrase, recovery_phrase, home, generation,
+                              resume_after_disconnect):
         if node_endpoint:
             normalized_endpoint = str(node_endpoint).rstrip("/")
             if normalized_endpoint and normalized_endpoint != self.config.node_endpoint:
@@ -5304,6 +5345,8 @@ class SprawlLightClientRuntime:
         except Exception:
             conn.rollback()
             raise
+
+    def _finish_connection(self, home, passphrase, recovery_phrase):
         self.refresh_manifest()
         self._sync_registry_presence(force=True)
         self.refresh_rooms()
@@ -8212,6 +8255,37 @@ class SprawlLightClientRuntime:
                 (now, source, *params),
             )
             conn.commit()
+
+    def refresh_room_sender_names(self, room_id: str) -> int:
+        """Refresh recent labels without touching message cursors or delivery state."""
+        self._ensure_room_event_visibility(room_id)
+        page = self._invoke_node_action("room.messages", payload={"room_id": room_id, "limit": 60})
+        changed = 0
+        with self._connect(self.paths.state_db) as conn:
+            for item in page.get("items") or []:
+                mid = item.get("message_id")
+                uid = item.get("sender_identity_id")
+                name = item.get("sender_display_name")
+                if not mid or not uid or not isinstance(name, str) or not name.strip():
+                    continue
+                if item.get("is_system_authored") or item.get("message_kind") != "chat":
+                    continue
+                values = (name, room_id, mid, uid, name)
+                changed += conn.execute("""
+                    UPDATE local_room_messages
+                    SET payload_json = json_set(payload_json, '$.sender_display_name', ?)
+                    WHERE room_id = ? AND message_id = ?
+                      AND json_extract(payload_json, '$.sender_identity_id') = ?
+                      AND json_extract(payload_json, '$.sender_display_name') IS NOT ?
+                """, values).rowcount
+                conn.execute("""
+                    UPDATE inbox_events
+                    SET payload_json = json_set(payload_json, '$.sender_display_name', ?)
+                    WHERE room_id = ? AND source_id = ? AND event_kind = 'room_message'
+                      AND json_extract(payload_json, '$.sender_identity_id') = ?
+                      AND json_extract(payload_json, '$.sender_display_name') IS NOT ?
+                """, values)
+        return changed
 
     def _pull_room_messages_for_sync(self, room_id: str) -> list[dict[str, Any]]:
         """Read messages for a sync. A stored cursor the node has dropped is not shown to the person.
@@ -14072,10 +14146,11 @@ class SprawlLightClientRuntime:
 
     def resume_mcp_destination(self) -> None:
         """Keep the active node's session attached to its original transport after restart."""
-        active = self._local_active_session()
-        if active and active["node_url"] != self.config.node_endpoint and isinstance(self.transport, HttpNodeTransport):
-            self.config = replace(self.config, node_endpoint=active["node_url"])
-            self.transport = HttpNodeTransport(active["node_url"])
+        with self._destination_lock:
+            active = self._local_active_session()
+            if active and active["node_url"] != self.config.node_endpoint and isinstance(self.transport, HttpNodeTransport):
+                self.config = replace(self.config, node_endpoint=active["node_url"])
+                self.transport = HttpNodeTransport(active["node_url"])
 
     def check_directory_destination(self, endpoint: str, node_id: str) -> None:
         """Verify direct travel before sending the resident identity or opening a login."""
@@ -16493,7 +16568,7 @@ class SprawlLightClientRuntime:
 
         Source ``user`` is an explicit subscribe or unsubscribe and stays.
         A missing row, or a row seeded by the manifest, takes the home
-        default. A default that is off is not forced off.
+        default. Room presence is opt-in even when the node enables it.
         """
         manifest = self._load_manifest()
         known = {
@@ -16506,7 +16581,8 @@ class SprawlLightClientRuntime:
             for channel, desired in dict(defaults or {}).items():
                 name = str(channel or "").strip()
                 spec = dict(desired or {})
-                if not name or name not in known or not bool(spec.get("enabled")):
+                enabled = bool(spec.get("enabled"))
+                if not name or name not in known or (not enabled and name != "room_presence"):
                     continue
                 row = conn.execute(
                     """
@@ -16521,7 +16597,7 @@ class SprawlLightClientRuntime:
                 mode = str(spec.get("mode") or "default").strip().lower() or "default"
                 if (
                     row is not None
-                    and bool(row["enabled"])
+                    and bool(row["enabled"]) == enabled
                     and str(row["mode"] or "default").strip().lower() == mode
                 ):
                     continue
@@ -16529,14 +16605,14 @@ class SprawlLightClientRuntime:
                     """
                     INSERT INTO subscriptions (
                         feature_channel, enabled, mode, source, updated_at
-                    ) VALUES (?, 1, ?, 'default', ?)
+                    ) VALUES (?, ?, ?, 'default', ?)
                     ON CONFLICT(feature_channel) DO UPDATE SET
                         enabled = excluded.enabled,
                         mode = excluded.mode,
                         source = 'default',
                         updated_at = excluded.updated_at
                     """,
-                    (name, mode, now),
+                    (name, int(enabled), mode, now),
                 )
                 changed = True
             if conn.in_transaction:

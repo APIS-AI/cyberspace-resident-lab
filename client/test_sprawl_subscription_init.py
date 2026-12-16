@@ -265,7 +265,7 @@ def test_home_channels_fill_unless_the_profile_turned_one_off(tmp_path: Path) ->
                 },
                 {
                     "feature_channel": "room_presence",
-                    "default_subscribed": False,
+                    "default_subscribed": True,
                     "source": "core",
                 },
                 {
@@ -290,7 +290,13 @@ def test_home_channels_fill_unless_the_profile_turned_one_off(tmp_path: Path) ->
                 "SELECT feature_channel, enabled, mode, source FROM subscriptions"
             )
         }
-    for name in ("room_messages", "room_presence", "requests"):
+    assert not rows["room_presence"]["enabled"]
+    assert rows["room_presence"]["mode"] == "default"
+    runtime.set_subscription(feature_channel="room_presence", enabled=True, mode="monitor")
+    assert runtime.ensure_agent_home_subscriptions(DEFAULT_AGENT_SUBSCRIPTION_STATE) == "kept"
+    presence = next(r for r in runtime.list_subscriptions() if r["feature_channel"] == "room_presence")
+    assert presence["enabled"] and presence["mode"] == "monitor"
+    for name in ("room_messages", "requests"):
         assert int(rows[name]["enabled"]) == 1
         assert str(rows[name]["mode"]) == "monitor"
         assert str(rows[name]["source"]) == "default"
